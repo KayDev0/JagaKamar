@@ -1,4 +1,4 @@
-# JagaKamar 0.2
+# JagaKamar 0.3
 
 Kode BELUM dikompilasi atau diuji.
 
@@ -21,4 +21,4 @@ Gunakan Chrome/Firefox; dukungan MJPEG di browser lain perlu diuji.
 - v0.2: halaman browser, kualitas, deteksi gerakan, jeda PIN per IP, tampilan baru.
 
 ## Sebelum rilis
-Isi email/situs developer, cek nama, tambah enkripsi, tinjau aspek hukum (UU 27/2022).
+Kontak: kaydev012@gmail.com, t.me/kaydevstore. cek nama, tambah enkripsi, tinjau aspek hukum (UU 27/2022).

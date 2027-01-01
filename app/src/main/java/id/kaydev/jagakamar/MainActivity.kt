@@ -9,6 +9,10 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.font.FontWeight
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -38,7 +42,7 @@ private val syarat = """
 6. PIN, jaringan, dan kondisi HP dijaga sendiri.
 """.trimIndent()
 private val info = mapOf(
-    "Privasi" to "Gambar hanya dikirim ke perangkat yang memasukkan PIN. Tidak direkam, tidak dikirim ke server. Tanpa akun, iklan, atau pelacak. Hapus data aplikasi untuk menghapus pengaturan.",
+    "Privasi" to "Gambar hanya dikirim ke perangkat yang memasukkan PIN. Tidak direkam, tidak dikirim ke server. Tanpa akun, iklan, atau pelacak. Hapus data aplikasi untuk menghapus pengaturan. Kontak: kaydev012@gmail.com",
     "Keamanan" to "Koneksi HTTP TANPA enkripsi: orang di jaringan yang sama bisa menyadap PIN dan gambar. Pakai hanya di Wi-Fi pribadi atau hotspot berkata sandi. Jangan buka port 8080 ke internet.",
     "Persyaratan" to syarat)
 
@@ -59,13 +63,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
             val warna = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFF7CC0D8),
                 background = Color(0xFF101A21), surface = Color(0xFF1A2731), error = Color(0xFFFF8A7D))
             else lightColorScheme(primary = Color(0xFF1F5F78), background = Color(0xFFF5F7F8),
                 surface = Color.White, error = Color(0xFFB3362B))
             MaterialTheme(warna) {
-                Surface(Modifier.fillMaxSize(), color = warna.background) { Aplikasi() }
+                Surface(Modifier.fillMaxSize(), color = warna.background) {
+                    var memuat by rememberSaveable { mutableStateOf(true) }
+                    LaunchedEffect(Unit) { delay(1200); memuat = false }
+                    Crossfade(memuat, label = "buka") {
+                        if (it) Box(Modifier.fillMaxSize(), Alignment.Center) { LoadingLampu("Memuat JagaKamar") }
+                        else Aplikasi()
+                    }
+                }
             }
         }
     }
@@ -113,19 +125,37 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (!setuju) {
-                Text("Sebelum mulai", fontSize = 24.sp)
-                Text(syarat)
-                TextButton({ dialog = "Privasi" }) { Text("Kebijakan privasi") }
-                TextButton({ dialog = "Keamanan" }) { Text("Batas keamanan") }
+                Kepala("Sebelum mulai", "Baca dan setujui dulu, ya")
+                syarat.lines().forEachIndexed { i, t ->
+                    Muncul(i) {
+                        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(32.dp).background(Color(0xFFFFC23D), CircleShape), Alignment.Center) {
+                                    Text("${i + 1}", color = Color(0xFF14232D), fontWeight = FontWeight.Bold) }
+                                Text(t.substringAfter(". "), Modifier.padding(start = 12.dp))
+                            }
+                        }
+                    }
+                }
+                Row {
+                    TextButton({ dialog = "Privasi" }) { Text("Kebijakan privasi") }
+                    TextButton({ dialog = "Keamanan" }) { Text("Batas keamanan") }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(centang, { centang = it })
                     Text("Saya sudah membaca dan setuju")
                 }
-                Button({ pref.edit().putBoolean("setuju", true).apply(); setuju = true }, enabled = centang) { Text("Lanjut") }
+                Button({ pref.edit().putBoolean("setuju", true).apply(); setuju = true },
+                    Modifier.fillMaxWidth().height(56.dp), enabled = centang, shape = RoundedCornerShape(16.dp)) { Text("Lanjut", fontSize = 18.sp) }
             } else if (tentang) {
-                Text("JagaKamar 0.2\nKayDev Team", fontSize = 24.sp)
-                info.keys.forEach { k -> TextButton({ dialog = k }) { Text(k) } }
-                Button({ tentang = false }) { Text("Kembali") }
+                Kepala("JagaKamar 0.3", "Dibuat oleh KayDev Team")
+                Muncul(1) { Kontak("Email", "kaydev012@gmail.com", "mailto:kaydev012@gmail.com") }
+                Muncul(2) { Kontak("Telegram", "t.me/kaydevstore", "https://t.me/kaydevstore") }
+                Text("Ada masalah atau saran? Hubungi kami.")
+                info.keys.forEachIndexed { i, k ->
+                    Muncul(i + 3) { OutlinedButton({ dialog = k }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text(k) } }
+                }
+                TextButton({ tentang = false }) { Text("Kembali") }
             } else {
                 Banner(Status.menyala) { tentang = true }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -149,7 +179,7 @@ class MainActivity : ComponentActivity() {
                     }, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(14.dp)) { Text("Mulai pantau", fontSize = 18.sp) }
                 } else {
                     val g = gambar
-                    if (g == null) { CircularProgressIndicator(color = Color(0xFFF2A900)); Text("Menyiapkan kamera") }
+                    if (g == null) LoadingLampu("Menyiapkan kamera")
                     else Image(g, "Pratinjau", Modifier.heightIn(max = 320.dp).clip(RoundedCornerShape(20.dp)))
                     val url = ip?.let { "http://$it:8080" }
                     Text(url ?: "Sambungkan ke Wi-Fi atau hotspot", fontSize = 20.sp)
@@ -201,3 +231,45 @@ private fun Pilihan(judul: String, isi: List<String>, dipilih: Int, pilih: (Int)
             }
         }
     }
+
+@Composable
+private fun LoadingLampu(teks: String) {
+    val p by rememberInfiniteTransition(label = "muat").animateFloat(0f, 1f,
+        infiniteRepeatable(tween(1200)), label = "p")
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(96.dp), Alignment.Center) {
+            Box(Modifier.size(96.dp).scale(0.3f + 0.7f * p).alpha(1f - p).background(Color(0xFFFFC23D), CircleShape))
+            Box(Modifier.size(32.dp).background(Color(0xFFF2A900), CircleShape))
+        }
+        Text(teks, Modifier.padding(top = 16.dp))
+    }
+}
+
+@Composable
+private fun Muncul(urut: Int, isi: @Composable () -> Unit) {
+    val tampil = remember { MutableTransitionState(false).apply { targetState = true } }
+    AnimatedVisibility(tampil, enter = fadeIn(tween(400, urut * 90)) +
+        slideInVertically(tween(400, urut * 90)) { it / 2 }) { isi() }
+}
+
+@Composable
+private fun Kepala(judul: String, sub: String) =
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+        .background(Brush.linearGradient(listOf(Color(0xFF1F5F78), Color(0xFF14232D)))).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(56.dp).border(6.dp, Color.White, CircleShape), Alignment.Center) {
+            Box(Modifier.size(18.dp).background(Color(0xFFFFC23D), CircleShape)) }
+        Text(judul, Modifier.padding(top = 12.dp), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text(sub, color = Color(0xFFCFE3EA))
+    }
+
+@Composable
+private fun Kontak(judul: String, isi: String, tautan: String) {
+    val buka = androidx.compose.ui.platform.LocalUriHandler.current
+    Card({ runCatching { buka.openUri(tautan) } }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text(judul, fontSize = 13.sp)
+            Text(isi, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
