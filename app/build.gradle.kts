@@ -9,7 +9,16 @@ android {
     defaultConfig {
         applicationId = "id.kaydev.jagakamar"
         minSdk = 26; targetSdk = 36
-        versionCode = 5; versionName = "0.5"
+        versionCode = 6; versionName = "0.6"
+    }
+    System.getenv("KEYSTORE_FILE")?.let { berkas ->
+        val tetap = signingConfigs.create("tetap") {
+            storeFile = file(berkas)
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = "jagakamar"
+            keyPassword = System.getenv("KEYSTORE_PASSWORD")
+        }
+        buildTypes.getByName("release").signingConfig = tetap
     }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

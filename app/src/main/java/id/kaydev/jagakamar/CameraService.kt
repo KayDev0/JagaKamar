@@ -25,6 +25,7 @@ object Status {
     var menyala by mutableStateOf(false)
     var pin by mutableStateOf("")
     var pesan by mutableStateOf("")
+    var sidik by mutableStateOf("")
     @Volatile var mutu = 1
     @Volatile var peka = 0
     @Volatile var gerak = 0L

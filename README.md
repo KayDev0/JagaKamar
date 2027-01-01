@@ -1,4 +1,4 @@
-# JagaKamar 0.5
+# JagaKamar 0.6
 
 Kode BELUM dikompilasi atau diuji.
 
@@ -21,4 +21,12 @@ Gunakan Chrome/Firefox; dukungan MJPEG di browser lain perlu diuji.
 - v0.2: halaman browser, kualitas, deteksi gerakan, jeda PIN per IP, tampilan baru.
 
 ## Sebelum rilis
-Kontak: kaydev012@gmail.com, t.me/kaydevstore. cek nama, tambah enkripsi, tinjau aspek hukum (UU 27/2022).
+Kontak: kaydev012@gmail.com, t.me/kaydevstore. cek nama, uji HTTPS, tinjau aspek hukum (UU 27/2022).
+
+## Kunci tanda tangan
+Buat sekali, simpan cadangannya, JANGAN unggah ke repository:
+
+    keytool -genkeypair -keystore kunci.p12 -storetype PKCS12 -alias jagakamar -keyalg RSA -keysize 2048 -validity 10000
+    base64 -w0 kunci.p12 > kunci.txt
+
+GitHub > Settings > Secrets and variables > Actions: KEYSTORE_B64 (isi kunci.txt) dan KEYSTORE_PASSWORD.

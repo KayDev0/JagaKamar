@@ -1,6 +1,10 @@
 package id.kaydev.jagakamar
 
 import android.util.Base64
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.security.*
+import javax.net.ssl.*
 import java.net.*
 import java.util.concurrent.ConcurrentHashMap
 import android.os.SystemClock
@@ -15,7 +19,7 @@ class MjpegServer(private val pin: String, private val daya: () -> Daya, private
     private val klienAktif = ConcurrentHashMap.newKeySet<Socket>()
 
     fun start() {
-        val server = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(port)) }
+        val server = pabrikTls().createServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(port)) }
         socket = server
         scope.launch {
             while (isActive) {
@@ -29,26 +33,50 @@ class MjpegServer(private val pin: String, private val daya: () -> Daya, private
         }
     }
 
+    private fun pabrikTls(): SSLServerSocketFactory {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (!ks.containsAlias("tls")) {
+            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
+                initialize(KeyGenParameterSpec.Builder("tls", KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
+                    .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256,
+                        KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
+                    .setCertificateSubject(javax.security.auth.x500.X500Principal("CN=JagaKamar"))
+                    .setCertificateNotAfter(java.util.Date(System.currentTimeMillis() + 315_360_000_000L))
+                    .build())
+            }.generateKeyPair()
+        }
+        Status.sidik = MessageDigest.getInstance("SHA-256").digest(ks.getCertificate("tls").encoded)
+            .joinToString(":") { "%02X".format(it) }
+        val kunci = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(ks, null) }
+        return SSLContext.getInstance("TLS").apply { init(kunci.keyManagers, null, null) }
+            .serverSocketFactory
+    }
+
+    // Satu koneksi melayani banyak permintaan, supaya jabat tangan TLS tidak diulang tiap gambar
     private fun layani(klien: Socket) = klien.use { s ->
-        s.soTimeout = 5000
+        s.soTimeout = 15000
         val masuk = s.getInputStream().bufferedReader()
+        val out = s.getOutputStream()
+        while (scope.isActive && satu(s, masuk, out)) { }
+    }
+
+    private fun satu(s: Socket, masuk: java.io.BufferedReader, out: java.io.OutputStream): Boolean {
         var auth: String? = null
         var baris = 0
         var jalur = "/"
         var kontrol = false
         while (baris++ < 50) {
-            val teks = masuk.readLine() ?: return@use
+            val teks = masuk.readLine() ?: return false
             if (teks.isEmpty()) break
             if (teks.startsWith("X-JK:", true)) kontrol = true
             if (baris == 1) jalur = teks.split(" ").getOrElse(1) { "/" }
             if (teks.startsWith("Authorization:", true)) auth = teks.substringAfter(':').trim()
         }
-        val out = s.getOutputStream()
         fun kirim(t: String) = out.write(t.toByteArray())
         fun balas(status: String, tipe: String = "text/plain", isi: String = "", tambahan: String = "") {
             val data = isi.toByteArray()
             kirim("HTTP/1.1 $status\r\nContent-Type: $tipe; charset=utf-8\r\nCache-Control: no-store\r\n$tambahan" +
-                "Content-Length: ${data.size}\r\nConnection: close\r\n\r\n")
+                "Content-Length: ${data.size}\r\nConnection: keep-alive\r\n\r\n")
             out.write(data)
         }
         val ip = s.inetAddress.hostAddress ?: ""
@@ -56,7 +84,7 @@ class MjpegServer(private val pin: String, private val daya: () -> Daya, private
         val catatan = gagal[ip]
         if (catatan != null && kini < catatan.second) {
             balas("429 Too Many Requests", isi = "Terlalu banyak PIN salah. Tunggu 1 menit.")
-            return@use
+            return true
         }
         if (auth != "Basic " + Base64.encodeToString("kay:$pin".toByteArray(), Base64.NO_WRAP)) {
             if (auth != null) {
@@ -64,7 +92,7 @@ class MjpegServer(private val pin: String, private val daya: () -> Daya, private
                 gagal[ip] = if (n >= 5) 0 to kini + 60_000 else n to 0L
             }
             balas("401 Unauthorized", tambahan = "WWW-Authenticate: Basic realm=\"JagaKamar\"\r\n")
-            return@use
+            return true
         }
         gagal.remove(ip)
         if (jalur == "/status") {
@@ -72,27 +100,28 @@ class MjpegServer(private val pin: String, private val daya: () -> Daya, private
             val g = if (Status.gerak == 0L) -1 else (kini - Status.gerak) / 1000
             val r = Status.riwayat.keys.joinToString(",")
             balas("200 OK", "application/json", "{\"r\":[$r],\"m\":${Status.mutu},\"d\":${Status.depan},\"l\":${Status.senter},\"f\":${Status.adaSenter},\"p\":${Status.peka},\"b\":${d.persen},\"s\":${d.suhu},\"c\":${d.dicas},\"g\":$g}")
-            return@use
+            return true
         }
         if (jalur.startsWith("/atur?")) {
             // Header khusus mencegah situs lain mengirim perintah memakai PIN yang tersimpan di browser
             val bagian = jalur.substringAfter('?').split("=")
             val n = bagian.getOrNull(1)?.toIntOrNull()
-            if (!kontrol || n == null) { balas("403 Forbidden"); return@use }
+            if (!kontrol || n == null) { balas("403 Forbidden"); return true }
             perintah(bagian[0], n)
             balas("200 OK")
-            return@use
+            return true
         }
         if (jalur.startsWith("/foto") || jalur.startsWith("/kejadian?")) {
             val lama = jalur.startsWith("/kejadian?")
             val f = if (lama) jalur.substringAfter('?').toLongOrNull()?.let { Status.riwayat[it] } else FrameStore.jpeg
             // Bingkai lebih dari 5 detik dianggap macet, jangan ditampilkan sebagai gambar terkini
-            if (f == null || (!lama && kini - FrameStore.waktu > 5000)) { balas("503 Service Unavailable"); return@use }
-            kirim("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nCache-Control: no-store\r\nContent-Length: ${f.size}\r\nConnection: close\r\n\r\n")
+            if (f == null || (!lama && kini - FrameStore.waktu > 5000)) { balas("503 Service Unavailable"); return true }
+            kirim("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nCache-Control: no-store\r\nContent-Length: ${f.size}\r\nConnection: keep-alive\r\n\r\n")
             out.write(f)
-            return@use
+            return true
         }
         balas("200 OK", "text/html", HALAMAN)
+        return true
     }
 
     fun stop() {

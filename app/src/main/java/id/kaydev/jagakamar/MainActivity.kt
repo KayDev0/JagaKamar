@@ -43,7 +43,7 @@ private val syarat = """
 """.trimIndent()
 private val info = mapOf(
     "Privasi" to "Gambar hanya dikirim ke perangkat yang memasukkan PIN. Tidak ada rekaman video. Maksimal 10 foto gerakan disimpan sementara di memori dan hilang saat siaran dihentikan. Tidak dikirim ke server. Tanpa akun, iklan, atau pelacak. Hapus data aplikasi untuk menghapus pengaturan. Kontak: kaydev012@gmail.com",
-    "Keamanan" to "Koneksi HTTP TANPA enkripsi: orang di jaringan yang sama bisa menyadap PIN dan gambar. Pakai hanya di Wi-Fi pribadi atau hotspot berkata sandi. Jangan buka port 8080 ke internet.",
+    "Keamanan" to "Koneksi HTTPS dengan sertifikat buatan sendiri, sehingga browser akan memberi peringatan. Cocokkan sidik jari sertifikat dengan yang tampil di HP kamera. Pakai hanya di Wi-Fi pribadi atau hotspot berkata sandi. Jangan buka port 8080 ke internet.",
     "Persyaratan" to syarat)
 
 private fun alamat(): String? = runCatching {
@@ -148,7 +148,7 @@ class MainActivity : ComponentActivity() {
                 Button({ pref.edit().putBoolean("setuju", true).apply(); setuju = true },
                     Modifier.fillMaxWidth().height(56.dp), enabled = centang, shape = RoundedCornerShape(16.dp)) { Text("Lanjut", fontSize = 18.sp) }
             } else if (tentang) {
-                Kepala("JagaKamar 0.5", "Dibuat oleh KayDev Team")
+                Kepala("JagaKamar 0.6", "Dibuat oleh KayDev Team")
                 Muncul(1) { Kontak("Email", "kaydev012@gmail.com", "mailto:kaydev012@gmail.com") }
                 Muncul(2) { Kontak("Telegram", "t.me/kaydevstore", "https://t.me/kaydevstore") }
                 Text("Ada masalah atau saran? Hubungi kami.")
@@ -181,10 +181,11 @@ class MainActivity : ComponentActivity() {
                     val g = gambar
                     if (g == null) LoadingLampu("Menyiapkan kamera")
                     else Image(g, "Pratinjau", Modifier.heightIn(max = 320.dp).clip(RoundedCornerShape(20.dp)))
-                    val url = ip?.let { "http://$it:8080" }
+                    val url = ip?.let { "https://$it:8080" }
                     Text(url ?: "Sambungkan ke Wi-Fi atau hotspot", fontSize = 20.sp)
                     if (url != null) Image(remember(url) { qr(url).asImageBitmap() }, "QR alamat", Modifier.size(180.dp))
                     Text("Nama pengguna: kay")
+                    Text("Sidik jari sertifikat (SHA-256)\n${Status.sidik}", fontSize = 12.sp)
                     Text(Status.pin, fontSize = 40.sp, letterSpacing = 8.sp)
                     OutlinedButton({ redup = !redup; redupkan(redup) }) { Text(if (redup) "Terangkan" else "Redupkan") }
                     Button({ stopService(Intent(this@MainActivity, CameraService::class.java)) },
