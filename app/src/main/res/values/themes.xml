@@ -1,0 +1,9 @@
+<resources>
+  <color name="ikon_latar">#1F5F78</color>
+  <style name="Theme.JagaKamar" parent="android:Theme.Material.Light.NoActionBar"/>
+  <style name="Theme.JagaKamar.Splash" parent="Theme.SplashScreen">
+    <item name="windowSplashScreenBackground">#1F5F78</item>
+    <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+    <item name="postSplashScreenTheme">@style/Theme.JagaKamar</item>
+  </style>
+</resources>

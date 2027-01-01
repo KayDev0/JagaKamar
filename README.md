@@ -1,0 +1,23 @@
+# JagaKamar 0.1
+
+Kode BELUM dikompilasi atau diuji.
+
+## Build
+1. Buka folder ini di Android Studio versi terbaru, tunggu Gradle Sync (butuh internet).
+   Wrapper JAR tidak disertakan; jika diminta, pakai Gradle 8.11.1.
+2. Sambungkan HP (Android 8+) dengan USB debugging, tekan Run.
+3. APK: Build > Build APK(s).
+
+## Pakai
+Tekan "Mulai pantau", buka alamatnya di browser HP utama, pengguna `kay`, sandi PIN.
+Gunakan Chrome/Firefox; dukungan MJPEG di browser lain perlu diuji.
+
+## Beda dari dokumen prototipe
+- SharedPreferences menggantikan DataStore.
+- Pratinjau hanya tampil saat siaran.
+- Layout satu kolom (belum ada mode lanskap dua kolom).
+- Animasi loading memakai indikator bawaan.
+- Ditambah wake lock dan respons 503 jika penonton sudah 2.
+
+## Sebelum rilis
+Isi email/situs developer, cek nama, tambah enkripsi, tinjau aspek hukum (UU 27/2022).
