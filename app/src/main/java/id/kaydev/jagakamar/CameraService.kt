@@ -6,6 +6,8 @@ import android.content.pm.ServiceInfo
 import android.graphics.*
 import android.os.*
 import androidx.camera.core.*
+import androidx.camera.core.resolutionselector.*
+import android.util.Size
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.compose.runtime.*
 import androidx.core.app.NotificationCompat
@@ -22,13 +24,18 @@ object Status {
     var menyala by mutableStateOf(false)
     var pin by mutableStateOf("")
     var pesan by mutableStateOf("")
+    @Volatile var mutu = 1
+    @Volatile var peka = 0
+    @Volatile var gerak = 0L
 }
 
-fun baterai(c: Context): Pair<Int, Float> {
+data class Daya(val persen: Int, val suhu: Float, val dicas: Boolean)
+
+fun baterai(c: Context): Daya {
     val i = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-    val persen = (i?.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) ?: 0) * 100 /
-        (i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100)
-    return persen to (i?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
+    fun ambil(k: String) = i?.getIntExtra(k, 0) ?: 0
+    return Daya(ambil(BatteryManager.EXTRA_LEVEL) * 100 / maxOf(1, ambil(BatteryManager.EXTRA_SCALE)),
+        ambil(BatteryManager.EXTRA_TEMPERATURE) / 10f, ambil(BatteryManager.EXTRA_PLUGGED) != 0)
 }
 
 class CameraService : LifecycleService() {
@@ -41,6 +48,9 @@ class CameraService : LifecycleService() {
         super.onStartCommand(intent, flags, startId)
         if (intent == null || intent.action == "STOP") { stopSelf(); return START_NOT_STICKY }
         if (server != null) return START_NOT_STICKY
+        Status.mutu = intent.getIntExtra("mutu", 1)
+        Status.peka = intent.getIntExtra("peka", 0)
+        Status.gerak = 0L
         try {
             mulai(intent.getBooleanExtra("depan", false))
         } catch (e: Exception) {
@@ -63,7 +73,7 @@ class CameraService : LifecycleService() {
             if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0)
 
         val pin = SecureRandom().nextInt(1_000_000).toString().padStart(6, '0')
-        server = MjpegServer(pin).also { it.start() }
+        server = MjpegServer(pin, { baterai(this) }).also { it.start() }
         kunci = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jagakamar:siaran").also { it.acquire() }
         Status.pin = pin; Status.pesan = ""; Status.menyala = true
@@ -73,6 +83,9 @@ class CameraService : LifecycleService() {
             if (server == null) return@addListener
             try {
                 val analisis = ImageAnalysis.Builder()
+                    .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(
+                        listOf(Size(320, 240), Size(640, 480), Size(1280, 720))[Status.mutu],
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
                 analisis.setAnalyzer(pekerja, FrameAnalyzer())
                 kamera = masaDepan.get().also {
@@ -88,7 +101,7 @@ class CameraService : LifecycleService() {
 
         lifecycleScope.launch {
             while (isActive) {
-                if (baterai(this@CameraService).second >= 45f) {
+                if (baterai(this@CameraService).suhu >= 45f) {
                     Status.pesan = "Dihentikan: suhu baterai mencapai 45 °C"
                     stopSelf()
                 }
@@ -109,17 +122,32 @@ class CameraService : LifecycleService() {
 
 class FrameAnalyzer : ImageAnalysis.Analyzer {
     private var terakhir = 0L
+    private var cek = 0L
+    private var lama: IntArray? = null
+
+    // Selisih rata-rata dibuang agar perubahan cahaya menyeluruh tidak dianggap gerakan
+    private fun cekGerak(b: Bitmap, kini: Long) {
+        val kecil = Bitmap.createScaledBitmap(b, 32, 24, true)
+        val baru = IntArray(768) { Color.green(kecil.getPixel(it % 32, it / 32)) }
+        lama?.let { l ->
+            val geser = (baru.sum() - l.sum()) / 768
+            val beda = baru.indices.count { kotlin.math.abs(baru[it] - l[it] - geser) > 25 }
+            if (beda > 768 * listOf(0.08, 0.04, 0.02)[Status.peka - 1]) Status.gerak = kini
+        }
+        lama = baru
+    }
     override fun analyze(image: ImageProxy) {
         image.use {
             val kini = SystemClock.elapsedRealtime()
-            if (kini - terakhir < 100) return
+            if (kini - terakhir < (if (Status.mutu == 0) 200 else 100)) return
             terakhir = kini
             val asli = it.toBitmap()
             val putar = Matrix().apply { postRotate(it.imageInfo.rotationDegrees.toFloat()) }
             val tegak = Bitmap.createBitmap(asli, 0, 0, asli.width, asli.height, putar, true)
             val keluaran = ByteArrayOutputStream()
-            tegak.compress(Bitmap.CompressFormat.JPEG, 60, keluaran)
+            tegak.compress(Bitmap.CompressFormat.JPEG, listOf(45, 60, 75)[Status.mutu], keluaran)
             FrameStore.jpeg = keluaran.toByteArray()
+            if (Status.peka > 0 && kini - cek >= 500) { cek = kini; cekGerak(tegak, kini) }
         }
     }
 }

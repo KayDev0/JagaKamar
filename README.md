@@ -1,4 +1,4 @@
-# JagaKamar 0.1
+# JagaKamar 0.2
 
 Kode BELUM dikompilasi atau diuji.
 
@@ -18,6 +18,7 @@ Gunakan Chrome/Firefox; dukungan MJPEG di browser lain perlu diuji.
 - Layout satu kolom (belum ada mode lanskap dua kolom).
 - Animasi loading memakai indikator bawaan.
 - Ditambah wake lock dan respons 503 jika penonton sudah 2.
+- v0.2: halaman browser, kualitas, deteksi gerakan, jeda PIN per IP, tampilan baru.
 
 ## Sebelum rilis
 Isi email/situs developer, cek nama, tambah enkripsi, tinjau aspek hukum (UU 27/2022).

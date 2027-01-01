@@ -12,7 +12,9 @@ import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.*
+import androidx.compose.animation.core.*
+import androidx.compose.ui.draw.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -79,6 +81,8 @@ class MainActivity : ComponentActivity() {
         val pref = remember { getSharedPreferences("jagakamar", MODE_PRIVATE) }
         var setuju by remember { mutableStateOf(pref.getBoolean("setuju", false)) }
         var depan by remember { mutableStateOf(pref.getBoolean("depan", false)) }
+        var mutu by remember { mutableStateOf(pref.getInt("mutu", 1)) }
+        var peka by remember { mutableStateOf(pref.getInt("peka", 0)) }
         var centang by remember { mutableStateOf(false) }
         var tentang by remember { mutableStateOf(false) }
         var dialog by remember { mutableStateOf<String?>(null) }
@@ -100,7 +104,8 @@ class MainActivity : ComponentActivity() {
         val izin = rememberLauncherForActivityResult(RequestMultiplePermissions()) { hasil ->
             if (hasil[Manifest.permission.CAMERA] == true)
                 ContextCompat.startForegroundService(this,
-                    Intent(this, CameraService::class.java).putExtra("depan", depan))
+                    Intent(this, CameraService::class.java).putExtra("depan", depan)
+                        .putExtra("mutu", mutu).putExtra("peka", peka))
             else Status.pesan = "Izin kamera diperlukan. Aktifkan di Pengaturan."
         }
         BackHandler(tentang) { tentang = false }
@@ -118,34 +123,34 @@ class MainActivity : ComponentActivity() {
                 }
                 Button({ pref.edit().putBoolean("setuju", true).apply(); setuju = true }, enabled = centang) { Text("Lanjut") }
             } else if (tentang) {
-                Text("JagaKamar 0.1\nKayDev Team", fontSize = 24.sp)
+                Text("JagaKamar 0.2\nKayDev Team", fontSize = 24.sp)
                 info.keys.forEach { k -> TextButton({ dialog = k }) { Text(k) } }
                 Button({ tentang = false }) { Text("Kembali") }
             } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (Status.menyala) {
-                        Box(Modifier.size(12.dp).background(Color(0xFFF2A900), CircleShape))
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(if (Status.menyala) "Kamera menyala" else "JagaKamar", fontSize = 24.sp)
-                    TextButton({ tentang = true }) { Text("Tentang") }
+                Banner(Status.menyala) { tentang = true }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Kotak("Baterai", "${daya.persen}%", Modifier.weight(1f))
+                    Kotak("Suhu", "${daya.suhu} °C", Modifier.weight(1f))
+                    Kotak("Daya", if (daya.dicas) "Dicas" else "Baterai", Modifier.weight(1f))
                 }
-                Text("Baterai ${daya.first}% · ${daya.second} °C")
+                if (!daya.dicas || daya.persen < 20) Text("Sambungkan charger agar kamera tidak mati", color = MaterialTheme.colorScheme.error)
                 if (Status.pesan.isNotEmpty()) Text(Status.pesan, color = MaterialTheme.colorScheme.error)
                 if (!Status.menyala) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Kamera depan  ")
-                        Switch(depan, { depan = it; pref.edit().putBoolean("depan", it).apply() })
-                    }
+                    Pilihan("Kamera", listOf("Belakang", "Depan"), if (depan) 1 else 0) {
+                        depan = it == 1; pref.edit().putBoolean("depan", depan).apply() }
+                    Pilihan("Kualitas", listOf("Hemat", "Sedang", "Tajam"), mutu) {
+                        mutu = it; pref.edit().putInt("mutu", it).apply() }
+                    Pilihan("Deteksi gerakan", listOf("Mati", "Rendah", "Sedang", "Tinggi"), peka) {
+                        peka = it; pref.edit().putInt("peka", it).apply() }
                     Button({
                         val minta = mutableListOf(Manifest.permission.CAMERA)
                         if (Build.VERSION.SDK_INT >= 33) minta.add(Manifest.permission.POST_NOTIFICATIONS)
                         izin.launch(minta.toTypedArray())
-                    }) { Text("Mulai pantau") }
+                    }, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(14.dp)) { Text("Mulai pantau", fontSize = 18.sp) }
                 } else {
                     val g = gambar
                     if (g == null) { CircularProgressIndicator(color = Color(0xFFF2A900)); Text("Menyiapkan kamera") }
-                    else Image(g, "Pratinjau", Modifier.heightIn(max = 280.dp))
+                    else Image(g, "Pratinjau", Modifier.heightIn(max = 320.dp).clip(RoundedCornerShape(20.dp)))
                     val url = ip?.let { "http://$it:8080" }
                     Text(url ?: "Sambungkan ke Wi-Fi atau hotspot", fontSize = 20.sp)
                     if (url != null) Image(remember(url) { qr(url).asImageBitmap() }, "QR alamat", Modifier.size(180.dp))
@@ -163,3 +168,36 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+@Composable
+private fun Banner(nyala: Boolean, tentang: () -> Unit) {
+    val denyut by rememberInfiniteTransition(label = "l").animateFloat(0.35f, 1f,
+        infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "a")
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+        .background(Brush.linearGradient(listOf(Color(0xFF1F5F78), Color(0xFF14232D)))).padding(20.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(16.dp).alpha(if (nyala) denyut else 1f)
+            .background(if (nyala) Color(0xFFFFC23D) else Color.Gray, CircleShape))
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text("JagaKamar", fontSize = 24.sp, color = Color.White)
+            Text(if (nyala) "Kamera menyala" else "Siap memantau", color = Color(0xFFCFE3EA))
+        }
+        TextButton(tentang) { Text("Tentang", color = Color.White) }
+    }
+}
+
+@Composable
+private fun Kotak(judul: String, isi: String, m: Modifier) = Card(m, shape = RoundedCornerShape(16.dp)) {
+    Column(Modifier.padding(12.dp)) { Text(judul, fontSize = 13.sp); Text(isi, fontSize = 18.sp) }
+}
+
+@Composable
+private fun Pilihan(judul: String, isi: List<String>, dipilih: Int, pilih: (Int) -> Unit) =
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text(judul)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                isi.forEachIndexed { i, t -> FilterChip(i == dipilih, { pilih(i) }, { Text(t) }) }
+            }
+        }
+    }
