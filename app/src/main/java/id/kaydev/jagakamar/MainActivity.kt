@@ -42,7 +42,7 @@ private val syarat = """
 6. PIN, jaringan, dan kondisi HP dijaga sendiri.
 """.trimIndent()
 private val info = mapOf(
-    "Privasi" to "Gambar hanya dikirim ke perangkat yang memasukkan PIN. Tidak direkam, tidak dikirim ke server. Tanpa akun, iklan, atau pelacak. Hapus data aplikasi untuk menghapus pengaturan. Kontak: kaydev012@gmail.com",
+    "Privasi" to "Gambar hanya dikirim ke perangkat yang memasukkan PIN. Tidak ada rekaman video. Maksimal 10 foto gerakan disimpan sementara di memori dan hilang saat siaran dihentikan. Tidak dikirim ke server. Tanpa akun, iklan, atau pelacak. Hapus data aplikasi untuk menghapus pengaturan. Kontak: kaydev012@gmail.com",
     "Keamanan" to "Koneksi HTTP TANPA enkripsi: orang di jaringan yang sama bisa menyadap PIN dan gambar. Pakai hanya di Wi-Fi pribadi atau hotspot berkata sandi. Jangan buka port 8080 ke internet.",
     "Persyaratan" to syarat)
 
@@ -148,7 +148,7 @@ class MainActivity : ComponentActivity() {
                 Button({ pref.edit().putBoolean("setuju", true).apply(); setuju = true },
                     Modifier.fillMaxWidth().height(56.dp), enabled = centang, shape = RoundedCornerShape(16.dp)) { Text("Lanjut", fontSize = 18.sp) }
             } else if (tentang) {
-                Kepala("JagaKamar 0.3", "Dibuat oleh KayDev Team")
+                Kepala("JagaKamar 0.5", "Dibuat oleh KayDev Team")
                 Muncul(1) { Kontak("Email", "kaydev012@gmail.com", "mailto:kaydev012@gmail.com") }
                 Muncul(2) { Kontak("Telegram", "t.me/kaydevstore", "https://t.me/kaydevstore") }
                 Text("Ada masalah atau saran? Hubungi kami.")

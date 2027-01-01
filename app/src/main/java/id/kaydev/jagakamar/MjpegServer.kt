@@ -3,16 +3,14 @@ package id.kaydev.jagakamar
 import android.util.Base64
 import java.net.*
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Semaphore
 import android.os.SystemClock
 import kotlinx.coroutines.*
 
-object FrameStore { @Volatile var jpeg: ByteArray? = null }
+object FrameStore { @Volatile var jpeg: ByteArray? = null; @Volatile var waktu = 0L }
 
-class MjpegServer(private val pin: String, private val daya: () -> Daya, private val port: Int = 8080) {
+class MjpegServer(private val pin: String, private val daya: () -> Daya, private val perintah: (String, Int) -> Unit, private val port: Int = 8080) {
     private var socket: ServerSocket? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val penonton = Semaphore(2)
     private val gagal = ConcurrentHashMap<String, Pair<Int, Long>>()  // IP -> (salah, terkunci sampai)
     private val klienAktif = ConcurrentHashMap.newKeySet<Socket>()
 
@@ -31,15 +29,17 @@ class MjpegServer(private val pin: String, private val daya: () -> Daya, private
         }
     }
 
-    private suspend fun layani(klien: Socket) = klien.use { s ->
+    private fun layani(klien: Socket) = klien.use { s ->
         s.soTimeout = 5000
         val masuk = s.getInputStream().bufferedReader()
         var auth: String? = null
         var baris = 0
         var jalur = "/"
+        var kontrol = false
         while (baris++ < 50) {
             val teks = masuk.readLine() ?: return@use
             if (teks.isEmpty()) break
+            if (teks.startsWith("X-JK:", true)) kontrol = true
             if (baris == 1) jalur = teks.split(" ").getOrElse(1) { "/" }
             if (teks.startsWith("Authorization:", true)) auth = teks.substringAfter(':').trim()
         }
@@ -70,26 +70,29 @@ class MjpegServer(private val pin: String, private val daya: () -> Daya, private
         if (jalur == "/status") {
             val d = daya()
             val g = if (Status.gerak == 0L) -1 else (kini - Status.gerak) / 1000
-            balas("200 OK", "application/json", "{\"b\":${d.persen},\"s\":${d.suhu},\"c\":${d.dicas},\"g\":$g}")
+            val r = Status.riwayat.keys.joinToString(",")
+            balas("200 OK", "application/json", "{\"r\":[$r],\"m\":${Status.mutu},\"d\":${Status.depan},\"l\":${Status.senter},\"f\":${Status.adaSenter},\"p\":${Status.peka},\"b\":${d.persen},\"s\":${d.suhu},\"c\":${d.dicas},\"g\":$g}")
             return@use
         }
-        if (jalur != "/video") { balas("200 OK", "text/html", HALAMAN); return@use }
-        if (!penonton.tryAcquire()) {
-            kirim("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        if (jalur.startsWith("/atur?")) {
+            // Header khusus mencegah situs lain mengirim perintah memakai PIN yang tersimpan di browser
+            val bagian = jalur.substringAfter('?').split("=")
+            val n = bagian.getOrNull(1)?.toIntOrNull()
+            if (!kontrol || n == null) { balas("403 Forbidden"); return@use }
+            perintah(bagian[0], n)
+            balas("200 OK")
             return@use
         }
-        try {
-            kirim("HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Type: multipart/x-mixed-replace; boundary=f\r\n\r\n")
-            while (scope.isActive) {
-                FrameStore.jpeg?.let {
-                    kirim("--f\r\nContent-Type: image/jpeg\r\nContent-Length: ${it.size}\r\n\r\n")
-                    out.write(it)
-                    kirim("\r\n")
-                    out.flush()
-                }
-                delay(100)
-            }
-        } finally { penonton.release() }
+        if (jalur.startsWith("/foto") || jalur.startsWith("/kejadian?")) {
+            val lama = jalur.startsWith("/kejadian?")
+            val f = if (lama) jalur.substringAfter('?').toLongOrNull()?.let { Status.riwayat[it] } else FrameStore.jpeg
+            // Bingkai lebih dari 5 detik dianggap macet, jangan ditampilkan sebagai gambar terkini
+            if (f == null || (!lama && kini - FrameStore.waktu > 5000)) { balas("503 Service Unavailable"); return@use }
+            kirim("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nCache-Control: no-store\r\nContent-Length: ${f.size}\r\nConnection: close\r\n\r\n")
+            out.write(f)
+            return@use
+        }
+        balas("200 OK", "text/html", HALAMAN)
     }
 
     fun stop() {
@@ -102,19 +105,40 @@ class MjpegServer(private val pin: String, private val daya: () -> Daya, private
 
 private const val HALAMAN = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JagaKamar</title><style>
-body{margin:0;background:#101A21;color:#E8EEF1;font:16px sans-serif;padding:16px;max-width:720px;margin:auto}
-header,.k{display:flex;justify-content:space-between;gap:8px}img{width:100%;border-radius:16px;background:#000;margin:12px 0}
-.k div{flex:1;background:#1A2731;border-radius:14px;padding:12px;text-align:center}
-#w{color:#FF8A7D;min-height:24px;margin:12px 0}button{width:100%;padding:14px;border:0;border-radius:14px;background:#7CC0D8;font-size:16px}
-</style><header><b id="t">Menyambung...</b><span id="j"></span></header>
-<img id="v" alt="Kamera" src="/video"><div class="k"><div id="b">-</div><div id="s">-</div></div><div id="w"></div>
-<button onclick="v.requestFullscreen()">Layar penuh</button><script>
-var putus=false
+body{background:#101A21;color:#E8EEF1;font:16px sans-serif;padding:16px;max-width:720px;margin:auto}
+.r{display:flex;gap:8px;margin:10px 0;justify-content:space-between}#v{width:100%;border-radius:16px;background:#000;min-height:200px}
+button,select,.k{flex:1;padding:13px;border:0;border-radius:14px;background:#1A2731;color:inherit;font-size:15px;text-align:center}
+button.a{background:#F2A900;color:#14232D}#w{color:#FF8A7D;min-height:22px}#h{display:grid;grid-template-columns:1fr 1fr;gap:8px}#h img{width:100%;border-radius:12px}
+</style><div class="r"><b id="t">Menyambung...</b><span id="j"></span></div><img id="v" alt="Kamera">
+<div class="r"><div class="k" id="b">-</div><div class="k" id="s">-</div></div><div id="w"></div>
+<div class="r"><button id="sn">Senter</button><button id="bn">Bunyi: mati</button><button id="sv">Simpan foto</button></div>
+<div class="r"><select id="km"><option value="0">Kamera belakang<option value="1">Kamera depan</select>
+<select id="mt"><option value="0">Hemat<option value="1">Sedang<option value="2">Tajam</select></div>
+<div class="r"><button onclick="v.requestFullscreen()">Layar penuh</button></div><h3>Riwayat gerakan</h3><p id="i"></p><div id="h"></div><script>
+var ac=null,akhir=null,daftar='',nyala=false
+function kirim(a,n){fetch('/atur?'+a+'='+n,{headers:{'X-JK':'1'}})}
+sn.onclick=function(){kirim('senter',nyala?0:1)}
+km.onchange=function(){kirim('kamera',km.value)}
+mt.onchange=function(){kirim('mutu',mt.value)}
+bn.onclick=function(){if(ac){ac.close();ac=null}else{ac=new AudioContext();bip()}bn.textContent='Bunyi: '+(ac?'hidup':'mati');bn.className=ac?'a':''}
+function bip(){if(!ac)return;var o=ac.createOscillator();o.frequency.value=880;o.connect(ac.destination);o.start();o.stop(ac.currentTime+0.25)}
+sv.onclick=async function(){var r=await fetch('/foto');if(!r.ok)return
+var a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download='jagakamar-'+Date.now()+'.jpg';a.click()}
+async function foto(){var jeda=150
+try{var r=await fetch('/foto?'+Date.now(),{signal:AbortSignal.timeout(4000)});if(!r.ok)throw 0
+var u=URL.createObjectURL(await r.blob()),lama=v.src;v.onload=function(){if(lama)URL.revokeObjectURL(lama)};v.src=u
+t.textContent='● Langsung'}catch(e){jeda=1500;t.textContent='○ Menyambung ulang...'}
+setTimeout(foto,jeda)}foto()
 async function cek(){j.textContent=new Date().toLocaleTimeString('id-ID')
 try{var r=await fetch('/status',{signal:AbortSignal.timeout(4000)});if(!r.ok)throw 0;var d=await r.json()
-if(putus){v.src='/video?'+Date.now();putus=false}
-t.textContent='● Tersambung';b.textContent='Baterai '+d.b+'%';s.textContent='Suhu '+d.s+' °C'
+b.textContent='Baterai '+d.b+'%';s.textContent='Suhu '+d.s+' °C'
 var p=[];if(!d.c)p.push('Charger tercabut');if(d.b<20)p.push('Baterai lemah');if(d.g>=0&&d.g<10)p.push('Ada gerakan!')
-w.textContent=p.join(' · ')}catch(e){putus=true;t.textContent='○ Terputus';w.textContent='Gambar mungkin tidak terbaru'}
+w.textContent=p.join(' · ')
+nyala=d.l;sn.disabled=!d.f;sn.className=d.l?'a':'';sn.textContent=d.f?'Senter':'Tanpa senter'
+if(document.activeElement!=km)km.value=d.d?1:0;if(document.activeElement!=mt)mt.value=d.m
+var baru=d.r.length?d.r[d.r.length-1]:0;if(akhir!==null&&baru>akhir)bip();akhir=baru
+i.textContent=d.p?(d.r.length?'':'Belum ada kejadian'):'Aktifkan deteksi gerakan di HP kamera'
+if(daftar!=d.r.join()){daftar=d.r.join();h.innerHTML=d.r.slice().reverse().map(function(x){return '<div><img src="/kejadian?'+x+'">'+new Date(x).toLocaleTimeString('id-ID')+'</div>'}).join('')}
+}catch(e){w.textContent='Status tidak terbaca'}
 setTimeout(cek,2000)}cek()
 </script>"""

@@ -6,6 +6,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.*
 import android.os.*
 import androidx.camera.core.*
+import androidx.camera.core.Camera
 import androidx.camera.core.resolutionselector.*
 import android.util.Size
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -27,6 +28,11 @@ object Status {
     @Volatile var mutu = 1
     @Volatile var peka = 0
     @Volatile var gerak = 0L
+    @Volatile var depan = false
+    @Volatile var senter = false
+    @Volatile var adaSenter = false
+    @Volatile var abaikan = 0L
+    val riwayat = java.util.concurrent.ConcurrentSkipListMap<Long, ByteArray>()  // hanya di memori
 }
 
 data class Daya(val persen: Int, val suhu: Float, val dicas: Boolean)
@@ -51,6 +57,7 @@ class CameraService : LifecycleService() {
         Status.mutu = intent.getIntExtra("mutu", 1)
         Status.peka = intent.getIntExtra("peka", 0)
         Status.gerak = 0L
+        Status.riwayat.clear()
         try {
             mulai(intent.getBooleanExtra("depan", false))
         } catch (e: Exception) {
@@ -73,30 +80,17 @@ class CameraService : LifecycleService() {
             if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0)
 
         val pin = SecureRandom().nextInt(1_000_000).toString().padStart(6, '0')
-        server = MjpegServer(pin, { baterai(this) }).also { it.start() }
+        server = MjpegServer(pin, { baterai(this) }, { a, n -> Handler(mainLooper).post { atur(a, n) } }).also { it.start() }
         kunci = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jagakamar:siaran").also { it.acquire() }
         Status.pin = pin; Status.pesan = ""; Status.menyala = true
 
+        Status.depan = depan
         val masaDepan = ProcessCameraProvider.getInstance(this)
         masaDepan.addListener({
             if (server == null) return@addListener
-            try {
-                val analisis = ImageAnalysis.Builder()
-                    .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(
-                        listOf(Size(320, 240), Size(640, 480), Size(1280, 720))[Status.mutu],
-                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-                analisis.setAnalyzer(pekerja, FrameAnalyzer())
-                kamera = masaDepan.get().also {
-                    it.unbindAll()
-                    it.bindToLifecycle(this, if (depan) CameraSelector.DEFAULT_FRONT_CAMERA
-                        else CameraSelector.DEFAULT_BACK_CAMERA, analisis)
-                }
-            } catch (e: Exception) {
-                Status.pesan = "Kamera gagal: ${e.message}"
-                stopSelf()
-            }
+            kamera = masaDepan.get()
+            pasang()
         }, ContextCompat.getMainExecutor(this))
 
         lifecycleScope.launch {
@@ -110,7 +104,43 @@ class CameraService : LifecycleService() {
         }
     }
 
+    private var cam: Camera? = null
+
+    private fun pilihan(depan: Boolean) =
+        if (depan) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+
+    private fun pasang() {
+        val k = kamera ?: return
+        try {
+            val analisis = ImageAnalysis.Builder()
+                .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(
+                    listOf(Size(320, 240), Size(640, 480), Size(1280, 720))[Status.mutu],
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+            analisis.setAnalyzer(pekerja, FrameAnalyzer())
+            k.unbindAll()
+            val c = k.bindToLifecycle(this, pilihan(Status.depan), analisis)
+            cam = c
+            Status.senter = false
+            Status.adaSenter = c.cameraInfo.hasFlashUnit()
+        } catch (e: Exception) {
+            Status.pesan = "Kamera gagal: ${e.message}"
+            stopSelf()
+        }
+    }
+
+    private fun atur(aksi: String, n: Int) {
+        if (server == null) return
+        Status.abaikan = SystemClock.elapsedRealtime() + 3000
+        when (aksi) {
+            "senter" -> if (Status.adaSenter) { Status.senter = n == 1; cam?.cameraControl?.enableTorch(n == 1) }
+            "kamera" -> if (kamera?.hasCamera(pilihan(n == 1)) == true) { Status.depan = n == 1; pasang() }
+            "mutu" -> if (n in 0..2) { Status.mutu = n; pasang() }
+        }
+    }
+
     override fun onDestroy() {
+        Status.riwayat.clear()
         server?.stop(); server = null
         kamera?.unbindAll()
         pekerja.shutdown()
@@ -132,7 +162,15 @@ class FrameAnalyzer : ImageAnalysis.Analyzer {
         lama?.let { l ->
             val geser = (baru.sum() - l.sum()) / 768
             val beda = baru.indices.count { kotlin.math.abs(baru[it] - l[it] - geser) > 25 }
-            if (beda > 768 * listOf(0.08, 0.04, 0.02)[Status.peka - 1]) Status.gerak = kini
+            if (kini > Status.abaikan && beda > 768 * listOf(0.08, 0.04, 0.02)[Status.peka - 1]) {
+                Status.gerak = kini
+                val jam = System.currentTimeMillis()
+                val jpeg = FrameStore.jpeg
+                if (jpeg != null && (Status.riwayat.isEmpty() || jam - Status.riwayat.lastKey() > 10_000)) {
+                    Status.riwayat[jam] = jpeg
+                    while (Status.riwayat.size > 10) Status.riwayat.pollFirstEntry()
+                }
+            }
         }
         lama = baru
     }
@@ -147,6 +185,7 @@ class FrameAnalyzer : ImageAnalysis.Analyzer {
             val keluaran = ByteArrayOutputStream()
             tegak.compress(Bitmap.CompressFormat.JPEG, listOf(45, 60, 75)[Status.mutu], keluaran)
             FrameStore.jpeg = keluaran.toByteArray()
+            FrameStore.waktu = kini
             if (Status.peka > 0 && kini - cek >= 500) { cek = kini; cekGerak(tegak, kini) }
         }
     }
